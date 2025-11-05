@@ -1,0 +1,79 @@
+pipeline {
+    agent any
+    triggers {
+        pollSCM('@daily') // ou Git tag webhook
+    }
+
+    environment {
+        VERSION = "${env.GIT_TAG_NAME}"
+        DOCKER_IMAGE = "python-cli-app:${VERSION}"
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                echo "📥 Checkout du tag versionné..."
+                checkout scm
+            }
+        }
+
+        stage('Setup') {
+            steps {
+                echo "⚙️ Setting up environment..."
+                sh '''
+                    python3 -m venv venv
+                    . venv/bin/activate
+                    pip install pytest
+                '''
+            }
+        }
+
+        stage('Build') {
+            steps {
+                echo "🏗️ Building version ${VERSION}..."
+                sh 'python3 -m py_compile app.py'
+            }
+        }
+
+        stage('Docker Build & Run') {
+            steps {
+                echo "🐳 Building Docker image for version ${VERSION}..."
+                sh '''
+                    docker build -t ${DOCKER_IMAGE} .
+                    docker run --name release_container ${DOCKER_IMAGE} multiply 3 4
+                '''
+            }
+            post {
+                always {
+                    sh 'docker rm -f release_container || true'
+                }
+            }
+        }
+
+        stage('Smoke Test') {
+            steps {
+                echo "🔥 Running smoke test for release..."
+                sh 'python3 smoke_test.py > smoke_results.txt || true'
+            }
+        }
+
+        stage('Archive Artifacts') {
+            steps {
+                echo "📦 Archiving build results for version ${VERSION}..."
+                archiveArtifacts artifacts: 'smoke_results.txt', fingerprint: true
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "✅ Release pipeline completed successfully."
+        }
+        failure {
+            echo "❌ Release pipeline failed."
+        }
+        always {
+            cleanWs()
+        }
+    }
+}

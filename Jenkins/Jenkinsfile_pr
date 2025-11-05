@@ -1,0 +1,74 @@
+pipeline {
+    agent any
+    triggers {
+        // Déclenchement automatique lors d'une PR vers dev
+        pollSCM('@daily') // ou via GitHub hook PR
+    }
+
+    environment {
+        APP_NAME = "python-cli-app"
+        DOCKER_IMAGE = "python-cli-app-pr"
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                echo "📥 Checkout PR source code..."
+                checkout scm
+            }
+        }
+
+        stage('Setup') {
+            steps {
+                echo "⚙️ Installing dependencies..."
+                sh '''
+                    python3 -m venv venv
+                    . venv/bin/activate
+                    pip install pytest
+                '''
+            }
+        }
+
+        stage('Build') {
+            steps {
+                echo "🏗️ Building app for PR..."
+                sh 'python3 -m py_compile app.py'
+            }
+        }
+
+        stage('Run Docker') {
+            steps {
+                echo "🐳 Building Docker image for PR..."
+                sh '''
+                    docker build -t ${DOCKER_IMAGE} .
+                    docker run --name test_container ${DOCKER_IMAGE} add 1 2
+                '''
+            }
+            post {
+                always {
+                    sh 'docker rm -f test_container || true'
+                }
+            }
+        }
+
+        stage('Smoke Test') {
+            steps {
+                echo "🔥 Running smoke test..."
+                sh 'python3 smoke_test.py > smoke_results.txt || true'
+            }
+        }
+
+        stage('Archive Artifacts') {
+            steps {
+                archiveArtifacts artifacts: 'smoke_results.txt', fingerprint: true
+            }
+        }
+    }
+
+    post {
+        always {
+            echo "Pipeline terminé pour PR."
+            cleanWs()
+        }
+    }
+}
